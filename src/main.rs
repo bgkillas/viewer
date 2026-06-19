@@ -1,6 +1,7 @@
+use eframe::Frame;
 use egui::{
     CentralPanel, Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Key, Painter,
-    Pos2, Rect, TextureHandle, TextureOptions, Vec2, ViewportBuilder, pos2,
+    Pos2, Rect, TextureHandle, TextureOptions, Ui, Vec2, ViewportBuilder, pos2,
 };
 use eyre::{ContextCompat, eyre};
 use image::{ImageReader, RgbImage};
@@ -140,10 +141,10 @@ struct App {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, _: &mut Frame) {
         CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(0, 0, 0)))
-            .show(ctx, |ui| self.main(ctx, ui).unwrap());
+            .show_inside(ui, |ui| self.main(ui).unwrap());
     }
 }
 impl App {
@@ -271,18 +272,18 @@ impl App {
             self.images.insert(num, Textures::Some(texs));
         }
     }
-    fn update_cache(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> eyre::Result<()> {
+    fn update_cache(&mut self, ui: &mut egui::Ui) -> eyre::Result<()> {
         let range = self.current.saturating_sub(2)..(self.current + 3).min(self.pages.len());
         let mut to_remove = Vec::new();
         for (i, t) in &self.images {
             if !range.contains(i) {
                 to_remove.push(*i);
                 match t {
-                    Textures::One(_) => ctx.forget_image(&self.pages[*i].to_string()),
+                    Textures::One(_) => ui.forget_image(&self.pages[*i].to_string()),
                     Textures::Some(l) => {
                         let p = self.pages[*i].to_string();
                         for i in 0..l.len() {
-                            ctx.forget_image(&format!("{}_{}", p, i));
+                            ui.forget_image(&format!("{}_{}", p, i));
                         }
                     }
                 }
@@ -325,9 +326,8 @@ impl App {
             self.pages[self.current].to_string().as_bytes(),
         )?)
     }
-    fn display(&self, image: &TextureHandle, painter: &Painter, ctx: &egui::Context) {
+    fn display(&self, image: &TextureHandle, painter: &Painter, window: Rect) {
         let size = image.size();
-        let window = ctx.input(|i| i.screen_rect);
         let scale = if !self.is_list {
             window.height() / size[1] as f32
         } else {
@@ -351,8 +351,8 @@ impl App {
             Color32::WHITE,
         );
     }
-    fn main(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) -> eyre::Result<()> {
-        ctx.set_cursor_icon(CursorIcon::None);
+    fn main(&mut self, ui: &mut Ui) -> eyre::Result<()> {
+        ui.set_cursor_icon(CursorIcon::None);
         ui.input(|i| {
             if i.key_pressed(Key::Z) {
                 if self.current > 0 {
@@ -399,13 +399,14 @@ impl App {
                 Ok(())
             }
         })?;
-        self.update_cache(ui, ctx)?;
+        self.update_cache(ui)?;
         let painter = ui.painter();
+        let window = ui.input(|i| i.content_rect());
         match self.images.get(&self.current).unwrap() {
-            Textures::One(image) => self.display(image, painter, ctx),
+            Textures::One(image) => self.display(image, painter, window),
             Textures::Some(l) => {
                 for image in l {
-                    self.display(image, painter, ctx);
+                    self.display(image, painter, window);
                     self.y += CHUNK as f32;
                 }
                 self.y -= (CHUNK as usize * l.len()) as f32
@@ -447,8 +448,7 @@ impl App {
                     self.pages[self.current].page.unwrap(),
                     self.pages
                         .iter()
-                        .filter(|p| p.chapter == self.pages[self.current].chapter)
-                        .next_back()
+                        .rfind(|p| p.chapter == self.pages[self.current].chapter)
                         .unwrap()
                         .page
                         .unwrap()
