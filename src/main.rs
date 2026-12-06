@@ -133,7 +133,9 @@ enum Textures {
 }
 
 struct App {
+    li: PathBuf,
     data: PathBuf,
+    name: String,
     image_path: PathBuf,
     images: HashMap<usize, Textures>,
     image_tasks: HashMap<usize, JoinHandle<eyre::Result<Vec<egui::ColorImage>>>>,
@@ -208,6 +210,19 @@ fn get_next(li: &Path, p: &Path, m: &Path) -> eyre::Result<String> {
     }
 }
 impl App {
+    fn pop_manga(&self) -> eyre::Result<()> {
+        let str = fs::read_to_string(&self.li)?;
+        let mut lines = str.lines().map(|s| s.to_string()).collect::<Vec<String>>();
+        let first = lines.remove(0);
+        if first.split_once('@').unwrap_or((&first, "")).0 != self.name {
+            return Err(eyre!("names wrong"));
+        }
+        let pos = lines.iter().position(|l| l.starts_with("  ")).unwrap();
+        lines.insert(pos, format!("  {first}"));
+        fs::write(&self.li, lines.join("\n"))?;
+        fs::remove_dir_all(&self.image_path)?;
+        Ok(())
+    }
     fn new() -> eyre::Result<Self> {
         let args = args().collect::<Vec<String>>();
         let home_path = home_dir().unwrap().into_os_string();
@@ -268,6 +283,8 @@ impl App {
                 .position(|p| p == &current)
                 .wrap_err("page not found")?;
             Ok(App {
+                li: p1.to_path_buf(),
+                name,
                 images,
                 image_path,
                 data,
@@ -424,11 +441,20 @@ impl App {
     fn main(&mut self, ui: &mut Ui) -> eyre::Result<()> {
         ui.set_cursor_icon(CursorIcon::None);
         ui.input(|i| {
+            if i.viewport().close_requested()
+                && self.current == self.pages.len() - 1
+                && if self.is_list {
+                    self.percent() > 90
+                } else {
+                    true
+                }
+            {
+                self.pop_manga()?;
+            }
             if i.key_pressed(Key::Z) {
                 if self.current > 0 {
                     (self.x, self.y, self.zoom) = (0.0, 0.0, 1.0);
                     self.current -= 1;
-                    self.dont_save = false;
                     self.save_path()
                 } else {
                     Ok(())
@@ -437,12 +463,7 @@ impl App {
                 if self.current + 1 < self.pages.len() {
                     (self.x, self.y, self.zoom) = (0.0, 0.0, 1.0);
                     self.current += 1;
-                    if !self.is_list || self.current != self.pages.len() - 1 {
-                        self.dont_save = false;
-                        self.save_path()
-                    } else {
-                        Ok(())
-                    }
+                    self.save_path()
                 } else {
                     Ok(())
                 }
@@ -490,13 +511,7 @@ impl App {
             bottom_left.left_bottom(),
             egui::Align2::LEFT_BOTTOM,
             if self.is_list {
-                let h = match self.images.get(&self.current).unwrap() {
-                    Textures::One(tex) => tex.resolution()[1],
-                    Textures::Some(tex) => {
-                        tex.last().unwrap().resolution()[1] + CHUNK as usize * (tex.len() - 1)
-                    }
-                };
-                let p = ((-self.y) as usize * 100) / h;
+                let p = self.percent();
                 if p > 90 && self.current == self.pages.len() - 1 && !self.dont_save {
                     self.dont_save = true;
                     self.save_path()?;
@@ -528,6 +543,15 @@ impl App {
         );
 
         Ok(())
+    }
+    fn percent(&self) -> usize {
+        let h = match self.images.get(&self.current).unwrap() {
+            Textures::One(tex) => tex.resolution()[1],
+            Textures::Some(tex) => {
+                tex.last().unwrap().resolution()[1] + CHUNK as usize * (tex.len() - 1)
+            }
+        };
+        ((-self.y) as usize * 100) / h
     }
 }
 fn get_imgs(p: Page, image_path: PathBuf) -> eyre::Result<Vec<egui::ColorImage>> {
