@@ -8,12 +8,12 @@ use image::{ImageReader, RgbImage};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::env::args;
+use std::env::{args, home_dir};
 use std::fmt::{Display, Formatter};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{JoinHandle, spawn};
-use std::{env, fs};
 const CHUNK: u32 = 8192;
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -28,10 +28,16 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             let mut fonts = FontDefinitions::default();
+            fonts.font_data.clear();
+            fonts
+                .families
+                .get_mut(&FontFamily::Monospace)
+                .unwrap()
+                .clear();
             fonts.font_data.insert(
                 "terminus".to_owned(),
                 Arc::from(FontData::from_static(include_bytes!(
-                    "/usr/share/fonts/TTF/TerminessNerdFontMono-Regular.ttf"
+                    "/usr/share/fonts/TTF/TerminusTTF.ttf"
                 ))),
             );
             fonts
@@ -44,7 +50,7 @@ fn main() -> eframe::Result {
         }),
     )
 }
-#[derive(PartialEq, Clone)]
+#[derive(PartialEq, Clone, Debug)]
 struct Chapter {
     major: usize,
     minor: Option<usize>,
@@ -69,7 +75,7 @@ impl Display for Chapter {
     }
 }
 
-#[derive(PartialEq, Clone)]
+#[derive(PartialEq, Clone, Debug)]
 struct Page {
     chapter: Chapter,
     page: Option<usize>,
@@ -144,18 +150,79 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut Frame) {
         CentralPanel::default()
             .frame(egui::Frame::default().fill(Color32::from_rgb(0, 0, 0)))
-            .show_inside(ui, |ui| self.main(ui).unwrap());
+            .show(ui, |ui| self.main(ui).unwrap());
+    }
+}
+fn get_next(li: &Path, p: &Path, m: &Path) -> eyre::Result<String> {
+    let str = fs::read_to_string(li)?;
+    let mut lines = str.lines().map(|s| s.to_string()).collect::<Vec<String>>();
+    let mut modified = false;
+    for (i, line) in str.clone().lines().enumerate() {
+        let Some(oline) = line.strip_prefix("  ") else {
+            continue;
+        };
+        if oline.starts_with('#') {
+            continue;
+        }
+        let (line, _) = oline.split_once('@').unwrap_or((oline, ""));
+        let Ok(dir) = fs::read_dir(m.join(line)) else {
+            continue;
+        };
+        let Some(Ok(last)) = dir.last() else {
+            continue;
+        };
+        let last = last.file_name();
+        let val = fs::read_to_string(p.join(line))?;
+        let page = Page::parse(&val, !val.contains('-'))?;
+        let new_val = last.to_str().unwrap();
+        let new_page = Page::parse(new_val, !new_val.contains('-'))?;
+        if new_page <= page {
+            continue;
+        }
+        let Ok(dir) = fs::read_dir(m.join(line)) else {
+            continue;
+        };
+        for entry in dir {
+            let entry = entry?.file_name();
+            let entry = entry.to_str().unwrap();
+            let next_page = Page::parse(entry, !entry.contains('-'))?;
+            if next_page > page {
+                modified = true;
+                fs::write(p.join(line), entry)?;
+                lines.remove(i);
+                lines.insert(0, oline.to_string());
+                break;
+            }
+        }
+    }
+    let first = lines[0].clone();
+    if modified {
+        fs::write(li, lines.join("\n"))?;
+    }
+    if first.starts_with("  ") {
+        Err(eyre!("no manga"))
+    } else {
+        let line = first.strip_prefix(' ').unwrap_or(&first);
+        let (line, _) = line.split_once('@').unwrap_or((line, ""));
+        Ok(line.to_string())
     }
 }
 impl App {
     fn new() -> eyre::Result<Self> {
-        let name = env::current_dir()?
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_string();
         let args = args().collect::<Vec<String>>();
+        let home_path = home_dir().unwrap().into_os_string();
+        let home = home_path.to_str().unwrap();
+        let p1 = args
+            .iter()
+            .find_map(|l| {
+                if l.contains("--list=") {
+                    Some(l.chars().skip(7).collect::<String>())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(format!("{home}/.li"));
+        let p1 = Path::new(&p1);
         let p2 = args
             .iter()
             .find_map(|l| {
@@ -165,7 +232,8 @@ impl App {
                     None
                 }
             })
-            .unwrap_or("/home/.p/".to_string());
+            .unwrap_or(format!("{home}/.p/"));
+        let p2 = Path::new(&p2);
         let p3 = args
             .iter()
             .find_map(|l| {
@@ -175,9 +243,11 @@ impl App {
                     None
                 }
             })
-            .unwrap_or("/home/.m/".to_string());
-        let data = Path::new(&p2).join(&name);
-        let image_path = Path::new(&p3).join(&name);
+            .unwrap_or(format!("{home}/.m/"));
+        let p3 = Path::new(&p3);
+        let name = get_next(p1, p2, p3)?;
+        let data = p2.join(&name);
+        let image_path = p3.join(&name);
         if !fs::exists(&data)? || !fs::exists(&image_path)? {
             Err(eyre!("bad paths"))
         } else {
@@ -215,7 +285,7 @@ impl App {
     fn get_path(&self, page: &Page) -> PathBuf {
         self.image_path.join(page.to_string())
     }
-    fn get_img(&mut self, ui: &mut egui::Ui, num: usize) -> eyre::Result<()> {
+    fn get_img(&mut self, ui: &mut Ui, num: usize) -> eyre::Result<()> {
         let p = &self.pages[num];
         let mut img = ImageReader::open(self.get_path(p))?.with_guessed_format()?;
         img.no_limits();
@@ -327,7 +397,7 @@ impl App {
         )?)
     }
     fn display(&self, image: &TextureHandle, painter: &Painter, window: Rect) {
-        let size = image.size();
+        let size = image.resolution();
         let scale = if !self.is_list {
             window.height() / size[1] as f32
         } else {
@@ -378,7 +448,6 @@ impl App {
                 }
             } else {
                 if i.key_pressed(Key::A) {
-                    //TODO shift+*, and snap to edges
                     self.x += 64.0 / self.zoom
                 }
                 if i.key_pressed(Key::D) {
@@ -422,9 +491,9 @@ impl App {
             egui::Align2::LEFT_BOTTOM,
             if self.is_list {
                 let h = match self.images.get(&self.current).unwrap() {
-                    Textures::One(tex) => tex.size()[1],
+                    Textures::One(tex) => tex.resolution()[1],
                     Textures::Some(tex) => {
-                        tex.last().unwrap().size()[1] + CHUNK as usize * (tex.len() - 1)
+                        tex.last().unwrap().resolution()[1] + CHUNK as usize * (tex.len() - 1)
                     }
                 };
                 let p = ((-self.y) as usize * 100) / h;
@@ -454,7 +523,7 @@ impl App {
                         .unwrap()
                 )
             },
-            FontId::monospace(16.0),
+            FontId::monospace(32.0),
             Color32::WHITE,
         );
 
