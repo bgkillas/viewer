@@ -37,7 +37,7 @@ fn main() -> eframe::Result {
             fonts.font_data.insert(
                 "terminus".to_owned(),
                 Arc::from(FontData::from_static(include_bytes!(
-                    "/usr/share/fonts/TTF/TerminusTTF.ttf"
+                    "/usr/share/fonts/TTF/TerminessNerdFontMono-Regular.ttf"
                 ))),
             );
             fonts
