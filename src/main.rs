@@ -467,6 +467,14 @@ impl App {
                 } else {
                     Ok(())
                 }
+            } else if i.key_pressed(Key::N) {
+                self.x = 0.0;
+                self.y = 0.0;
+                Ok(())
+            } else if i.key_pressed(Key::M) {
+                self.x = 0.0;
+                self.y = i.content_rect().height() / self.zoom - self.height() as f32;
+                Ok(())
             } else {
                 if i.key_pressed(Key::A) {
                     self.x += 64.0 / self.zoom
@@ -544,14 +552,16 @@ impl App {
 
         Ok(())
     }
-    fn percent(&self) -> usize {
-        let h = match self.images.get(&self.current).unwrap() {
+    fn height(&self) -> usize {
+        match self.images.get(&self.current).unwrap() {
             Textures::One(tex) => tex.resolution()[1],
             Textures::Some(tex) => {
                 tex.last().unwrap().resolution()[1] + CHUNK as usize * (tex.len() - 1)
             }
-        };
-        ((-self.y) as usize * 100) / h
+        }
+    }
+    fn percent(&self) -> usize {
+        ((-self.y) as usize * 100) / self.height()
     }
 }
 fn get_imgs(p: Page, image_path: PathBuf) -> eyre::Result<Vec<egui::ColorImage>> {
