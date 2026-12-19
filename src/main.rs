@@ -214,7 +214,8 @@ impl App {
         let str = fs::read_to_string(&self.li)?;
         let mut lines = str.lines().map(|s| s.to_string()).collect::<Vec<String>>();
         let first = lines.remove(0);
-        if first.split_once('@').unwrap_or((&first, "")).0 != self.name {
+        let first = first.trim();
+        if first.split_once('@').unwrap_or((first, "")).0 != self.name {
             return Err(eyre!("names wrong"));
         }
         let pos = lines.iter().position(|l| l.starts_with("  ")).unwrap();
